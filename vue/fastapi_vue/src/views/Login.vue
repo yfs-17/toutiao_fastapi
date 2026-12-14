@@ -6,7 +6,7 @@
       @click-left="onClickLeft"
       fixed
     />
-    
+
     <div class="login-container">
       <div class="login-logo">
         <van-image
@@ -17,15 +17,18 @@
         />
         <h2>新闻资讯</h2>
       </div>
-      
+
       <van-form @submit="onSubmit" class="login-form">
         <van-cell-group inset>
           <van-field
-            v-model="username"
-            name="username"
-            label="用户名"
-            placeholder="请输入用户名"
-            :rules="[{ required: true, message: '请填写用户名' }]"
+            v-model="email"
+            name="email"
+            label="QQ邮箱"
+            placeholder="请输入 QQ 邮箱"
+            :rules="[
+              { required: true, message: '请填写 QQ 邮箱' },
+              { validator: validateEmail, message: '只支持 @qq.com / @foxmail.com' }
+            ]"
           />
           <van-field
             v-model="password"
@@ -36,11 +39,16 @@
             :rules="[{ required: true, message: '请填写密码' }]"
           />
         </van-cell-group>
-        
+
         <div class="submit-btn">
           <van-button round block type="primary" native-type="submit" size="large">
             登录
           </van-button>
+        </div>
+
+        <div class="login-links">
+          <span @click="goToForgot">忘记密码 / 验证码登录</span>
+          <span @click="goToRegister">注册账号</span>
         </div>
       </van-form>
     </div>
@@ -56,8 +64,10 @@ import { useUserStore } from '../store/user';
 const router = useRouter();
 const userStore = useUserStore();
 
-const username = ref('');
+const email = ref('');
 const password = ref('');
+
+const validateEmail = (value) => /^[^@\s]+@(qq|foxmail)\.com$/i.test(value);
 
 onMounted(() => {
   // 因登录态失效被重定向过来的，给个明确提示
@@ -67,28 +77,25 @@ onMounted(() => {
   }
 });
 
-const onSubmit = async (values) => {
-  // 显示加载提示
+const onSubmit = async () => {
   showToast({
     type: 'loading',
     message: '登录中...',
     forbidClick: true,
     duration: 0
   });
-  
+
   try {
-    // 调用API登录
     const result = await userStore.login({
-      username: username.value,
+      email: email.value.trim(),
       password: password.value
     });
-    
+
     if (result.success) {
       showToast({
         type: 'success',
         message: result.message
       });
-      
       router.push('/');
     } else {
       showToast({
@@ -106,6 +113,14 @@ const onSubmit = async (values) => {
 
 const onClickLeft = () => {
   router.back();
+};
+
+const goToForgot = () => {
+  router.push('/forgot-password');
+};
+
+const goToRegister = () => {
+  router.push('/register');
 };
 </script>
 
@@ -142,14 +157,16 @@ const onClickLeft = () => {
   margin: 24px 16px;
 }
 
-.login-tips {
-  text-align: center;
+.login-links {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 16px;
   color: #969799;
   font-size: 14px;
-  margin-top: 16px;
 }
 
-.login-tips p {
-  margin: 8px 0;
+.login-links span {
+  color: #1989fa;
+  cursor: pointer;
 }
 </style>

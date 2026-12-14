@@ -3,6 +3,8 @@ from langchain_core.tools import tool
 from langgraph.types import interrupt
 
 from ai.context import AgentContext
+from ai.messages import history_texts
+from ai.vector_store import has_collection_async
 from cache import favorite_cache, history_cache
 from crud import favorite as favorite_crud
 from crud import history as history_crud
@@ -12,6 +14,7 @@ MAX_DESC_LEN = 60
 
 
 def _clip(text: str | None, limit: int = MAX_DESC_LEN) -> str:
+    """截断长文本再喂给模型，避免大段简介占用上下文；换行折叠成空格。"""
     if not text:
         return ""
     text = text.replace("\n", " ").strip()
@@ -19,10 +22,12 @@ def _clip(text: str | None, limit: int = MAX_DESC_LEN) -> str:
 
 
 def _user(runtime: ToolRuntime[AgentContext]):
+    """从运行时上下文里取出当前登录用户。"""
     return runtime.context.user
 
 
 async def _news_title(db, news_id: int) -> str:
+    """查新闻标题，用于组装「已取消收藏《xxx》」这类反馈话术；查不到时给兜底文案。"""
     detail = await news_crud.get_news_detail(db, news_id)
     return detail.title if detail else f"id 为 {news_id} 的新闻"
 
@@ -122,6 +127,93 @@ async def search_news(
         return f'没有找到包含"{keyword}"的新闻。'
     lines = [f"{n.id} | {n.title} | {_clip(n.description)}" for n in rows]
     return f'搜索"{keyword}"的结果：\n' + "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 语义检索
+
+
+RAG_STAGE_LABELS = {
+    "rewrite": "正在结合对话历史改写检索词…",
+    "retrieve": "正在做向量 + BM25 混合检索并精排…",
+    "grade": "正在判断召回证据是否充分…",
+    "finalize": "正在整理检索结果…",
+}
+
+
+@tool
+async def retrieve_news_content(
+    query: str,
+    top_k: int = 5,
+    category_id: int | None = None,
+    runtime: ToolRuntime[AgentContext] = None,
+) -> str:
+    """按语义检索新闻正文，返回最相关的正文片段。
+
+    当用户问的是新闻里的具体内容、细节、原因、经过、数字时用这个工具，
+    它检索的是新闻正文而不是标题和简介。只想找新闻列表（"有哪些关于 XX 的新闻"）
+    请改用 search_news。
+
+    工具内部会结合对话历史做查询改写、向量 + BM25 混合召回、RRF 融合和
+    DashScope 精排；证据不足时还会自动重写并二次检索。因此 query 直接传
+    用户问题的原意即可，不需要你提前改写。
+
+    Args:
+        query: 用户问题的原意，多轮对话里要把"它""这条"所指的主题说清楚。
+        top_k: 最终送给模型的片段数，默认 5，通常不需要改。
+        category_id: 可选，限定在某个分类内检索，id 来自 get_news_categories。
+    """
+    if not await has_collection_async():
+        return "新闻正文索引尚未建立，请先运行 scripts/build_index.py 构建索引。"
+
+    # 延迟导入：RAG 依赖 jieba / rank_bm25 / httpx，避免服务启动时全部加载。
+    from langgraph.constants import TAG_NOSTREAM
+
+    from ai.rag.graph import get_rag_graph
+
+    state = getattr(runtime, "state", {}) or {}
+    history = history_texts(state.get("messages", []))
+    writer = getattr(runtime, "stream_writer", None)
+
+    def progress(stage: str, message: str | None = None) -> None:
+        if writer is not None:
+            writer(
+                {
+                    "type": "rag_progress",
+                    "stage": stage,
+                    "message": message or RAG_STAGE_LABELS.get(stage, "正在检索…"),
+                }
+            )
+
+    # 独立 thread_id + TAG_NOSTREAM：阻断父图 ambient config 继承，
+    # 让 RAG 内部的改写 / 判断过程不冒泡成聊天 token。
+    config = {
+        "configurable": {"thread_id": f"rag:{getattr(runtime, 'tool_call_id', None) or 'unknown'}"},
+        "tags": [TAG_NOSTREAM],
+    }
+
+    values: dict = {}
+    async for mode, chunk in get_rag_graph().astream(
+        {
+            "query": query,
+            "history": history,
+            "category_id": category_id,
+            "top_k": top_k,
+            "attempt": 0,
+            "feedback": "",
+        },
+        config=config,
+        stream_mode=["updates", "values"],
+    ):
+        if mode == "values":
+            values = chunk
+        elif mode == "updates" and isinstance(chunk, dict):
+            for stage in chunk:
+                if stage in RAG_STAGE_LABELS:
+                    progress(stage)
+
+    rewritten = values.get("rewritten") or query
+    context = values.get("context") or "没有检索到相关新闻正文。"
+    return f"检索词：{rewritten}\n{context}"
 
 
 # ---------------------------------------------------------------- 收藏
@@ -264,11 +356,16 @@ async def clear_favorites(runtime: ToolRuntime[AgentContext] = None) -> str:
     return f"已清空 {count} 条收藏。"
 
 
-ALL_TOOLS = [
+# 按域拆分工具：每个子 Agent 只暴露自己域内的能力，降低工具误选率。
+NEWS_TOOLS = [
     get_news_categories,
     get_news_list,
     get_news_detail,
     search_news,
+    retrieve_news_content,
+]
+
+ACCOUNT_TOOLS = [
     list_my_favorites,
     add_favorite,
     remove_favorite,
@@ -277,3 +374,6 @@ ALL_TOOLS = [
     clear_history,
     clear_favorites,
 ]
+
+# 兼容旧引用；主图不再把全量工具交给单个 Agent。
+ALL_TOOLS = [*NEWS_TOOLS, *ACCOUNT_TOOLS]

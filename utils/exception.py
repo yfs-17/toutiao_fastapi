@@ -94,6 +94,8 @@ async def general_exception_handler(request: Request, exc: Exception):
 # 参数字段名 -> 中文提示
 FIELD_LABELS = {
     "username": "用户名",
+    "email": "邮箱",
+    "code": "验证码",
     "password": "密码",
     "oldPassword": "原密码",
     "newPassword": "新密码",
@@ -102,6 +104,20 @@ FIELD_LABELS = {
     "newsId": "新闻 ID",
     "pageSize": "每页数量",
 }
+
+
+def _jsonable_validation_errors(errors):
+         """Pydantic 的 ctx.error 可能是 ValueError，不能直接放进 JSONResponse。"""
+         safe_errors = []
+         for error in errors:
+             item = dict(error)
+             ctx = item.get("ctx")
+             if isinstance(ctx, dict):
+                 item["ctx"] = {key: str(value) for key, value in ctx.items()}
+             if "input" in item and not isinstance(item["input"], (str, int, float, bool, type(None))):
+                 item["input"] = str(item["input"])
+             safe_errors.append(item)
+         return safe_errors
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -127,10 +143,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
              detail = f"缺少必填项：{label}"
          elif error_type in ("int_parsing", "bool_parsing", "float_parsing"):
              detail = f"{label}格式不正确"
+         elif error_type == "value_error":
+             error = ctx.get("error")
+             raw = str(error) if error else ""
+             if field == "email" and "valid email" in raw.lower():
+                 detail = "邮箱格式不正确"
+             else:
+                 detail = raw or f"{label}格式不正确"
          else:
              detail = f"{label}填写有误，请检查后重试"
 
-         error_data = {"errors": errors} if DEBUG_MODE else None
+         error_data = {"errors": _jsonable_validation_errors(errors)} if DEBUG_MODE else None
          return JSONResponse(
              status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
              content={

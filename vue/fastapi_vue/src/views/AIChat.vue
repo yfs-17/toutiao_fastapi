@@ -1,48 +1,60 @@
 <template>
   <div class="ai-chat-container">
-    <van-nav-bar title="AI问答" fixed>
+    <van-nav-bar class="mobile-nav" title="AI问答" fixed>
       <template #right>
         <van-icon name="wap-nav" size="20" @click="openSessions" />
       </template>
     </van-nav-bar>
 
-    <!-- 会话列表抽屉 -->
+    <!-- 移动端会话抽屉 -->
     <van-popup
       v-model:show="showSessions"
       position="left"
       :style="{ width: '78%', height: '100%' }"
     >
-      <div class="session-panel">
-        <div class="session-header">
-          <span>对话记录</span>
+      <session-list
+        :conversations="conversations"
+        :current-id="currentId"
+        :streaming="streaming"
+        @new="onNewSession"
+        @select="onSelectSession"
+        @delete="onDeleteSession"
+      >
+        <template #close>
           <van-icon name="cross" @click="showSessions = false" />
-        </div>
-        <van-button
-          block
-          type="primary"
-          icon="plus"
-          size="small"
-          :disabled="streaming"
-          @click="onNewSession"
-        >
-          新建对话
-        </van-button>
-        <div class="session-list">
-          <div
-            v-for="item in conversations"
-            :key="item.id"
-            :class="['session-item', { active: item.id === currentId }]"
-            @click="onSelectSession(item.id)"
-          >
-            <span class="session-title">{{ item.title }}</span>
-            <van-icon name="delete-o" class="session-del" @click.stop="onDeleteSession(item)" />
-          </div>
-          <van-empty v-if="!conversations.length" description="还没有对话" />
-        </div>
-      </div>
+        </template>
+      </session-list>
     </van-popup>
 
+    <!-- 桌面端固定会话侧栏 -->
+    <aside class="session-sidebar">
+      <div class="sidebar-sessions">
+        <session-list
+          :conversations="conversations"
+          :current-id="currentId"
+          :streaming="streaming"
+          @new="onNewSession"
+          @select="onSelectSession"
+          @delete="onDeleteSession"
+        />
+      </div>
+      <div class="sidebar-footer">
+        <van-button size="small" plain block @click="router.push('/home')">首页</van-button>
+        <van-button size="small" plain block @click="router.push('/my')">我的</van-button>
+      </div>
+    </aside>
+
     <div class="chat-content">
+      <div class="desktop-chat-header">
+        <div>
+          <div class="desktop-title">AI问答</div>
+          <div class="desktop-subtitle">多 Agent · 三级 RAG · 示例数据</div>
+        </div>
+        <van-button size="small" plain :disabled="streaming" @click="onNewSession">
+          新建对话
+        </van-button>
+      </div>
+
       <div class="messages-container" ref="messagesContainer">
         <div v-if="!messages.length" class="welcome">
           <p>你好，我是新闻助手。</p>
@@ -85,19 +97,28 @@
 
       <div class="input-container">
         <van-field
+          ref="inputField"
           v-model="userInput"
           rows="1"
           autosize
           type="textarea"
           placeholder="请输入问题..."
           class="chat-input"
-          :disabled="streaming || !!pendingInterrupt"
           @keypress.enter.prevent="sendMessage"
         />
         <van-button
+          v-if="streaming"
+          type="default"
+          class="send-button"
+          @click="chatStore.stop()"
+        >
+          停止
+        </van-button>
+        <van-button
+          v-else
           type="primary"
           class="send-button"
-          :disabled="streaming || !!pendingInterrupt || !userInput.trim()"
+          :disabled="!!pendingInterrupt || !userInput.trim()"
           @click="sendMessage"
         >
           发送
@@ -105,18 +126,21 @@
       </div>
     </div>
 
-    <tab-bar />
+    <div class="mobile-tabbar">
+      <tab-bar />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from 'vue';
+import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { showToast, showDialog } from 'vant';
 import * as marked from 'marked';
 import DOMPurify from 'dompurify';
 import TabBar from '../components/TabBar.vue';
 import NewsItem from '../components/NewsItem.vue';
+import SessionList from '../components/SessionList.vue';
 import { useChatStore } from '../store/modules/chat';
 import { useUserStore } from '../store/user';
 
@@ -127,6 +151,12 @@ const userStore = useUserStore();
 const userInput = ref('');
 const showSessions = ref(false);
 const messagesContainer = ref(null);
+const inputField = ref(null);
+
+// 把光标放回输入框（nextTick 等 DOM 更新后再调，focus 是 van-field 暴露的方法）
+const focusInput = () => {
+  nextTick(() => inputField.value?.focus());
+};
 
 const messages = computed(() => chatStore.messages);
 const conversations = computed(() => chatStore.conversations);
@@ -150,6 +180,7 @@ const sendMessage = async () => {
   const text = userInput.value.trim();
   if (!text || streaming.value || pendingInterrupt.value) return;
   userInput.value = '';
+  focusInput();
   await chatStore.sendMessage(text);
 };
 
@@ -198,6 +229,14 @@ const onDeleteSession = async (item) => {
   }
 };
 
+// 页面上任何点击，只要没落在输入框内，就把焦点抢回来（抽屉打开时除外）
+const onDocumentClick = (e) => {
+  if (showSessions.value) return;
+  const root = inputField.value?.$el;
+  if (root && root.contains(e.target)) return;
+  focusInput();
+};
+
 watch(messages, () => nextTick(scrollToBottom), { deep: true });
 watch(statusText, () => nextTick(scrollToBottom));
 watch(pendingInterrupt, () => nextTick(scrollToBottom));
@@ -213,6 +252,28 @@ onMounted(async () => {
     await chatStore.openConversation(chatStore.conversations[0].id);
   }
   scrollToBottom();
+});
+
+// 本页被 keep-alive 缓存：进入/切回时聚焦，并挂上全局点击监听
+onActivated(() => {
+  if (!userStore.getLoginStatus) return;
+  focusInput();
+  document.addEventListener('click', onDocumentClick);
+});
+
+// 离开本页时移除监听，否则会在别的页面上乱抢焦点；同时中断未完成的流式请求
+onDeactivated(() => {
+  document.removeEventListener('click', onDocumentClick);
+  chatStore.stop();
+});
+onUnmounted(() => {
+  document.removeEventListener('click', onDocumentClick);
+  chatStore.stop();
+});
+
+// 关闭抽屉后光标回到输入框
+watch(showSessions, (open) => {
+  if (!open) focusInput();
 });
 </script>
 
@@ -231,6 +292,15 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
+}
+
+.desktop-chat-header {
+  display: none;
+}
+
+.session-sidebar {
+  display: none;
 }
 
 .messages-container {
@@ -342,59 +412,6 @@ onMounted(async () => {
   align-self: flex-end;
 }
 
-/* 会话抽屉 */
-.session-panel {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  box-sizing: border-box;
-}
-
-.session-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
-
-.session-list {
-  flex: 1;
-  overflow-y: auto;
-  margin-top: 10px;
-}
-
-.session-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 11px 10px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: #323233;
-  margin-bottom: 4px;
-}
-
-.session-item.active {
-  background-color: #e8f3ff;
-  color: #1989fa;
-}
-
-.session-title {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-right: 8px;
-}
-
-.session-del {
-  color: #c8c9cc;
-  padding: 4px;
-}
-
 /* 打字指示器 */
 .typing-indicator {
   display: flex;
@@ -454,5 +471,101 @@ onMounted(async () => {
 :deep(a) {
   color: #1989fa;
   text-decoration: none;
+}
+
+/* 桌面端：左侧会话栏 + 右侧聊天区 */
+@media (min-width: 1024px) {
+  .ai-chat-container {
+    flex-direction: row;
+    height: 100vh;
+    padding: 0;
+    background: #eef1f5;
+  }
+
+  .mobile-nav,
+  .mobile-tabbar {
+    display: none;
+  }
+
+  .session-sidebar {
+    display: flex;
+    flex-direction: column;
+    width: 300px;
+    flex-shrink: 0;
+    background: #fff;
+    border-right: 1px solid #e5e7eb;
+    height: 100vh;
+  }
+
+  .sidebar-sessions {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .sidebar-footer {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid #eef0f3;
+  }
+
+  .chat-content {
+    flex: 1;
+    background: #f7f8fa;
+  }
+
+  .desktop-chat-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 24px;
+    background: #fff;
+    border-bottom: 1px solid #e5e7eb;
+  }
+
+  .desktop-title {
+    font-size: 18px;
+    font-weight: 600;
+    color: #323233;
+  }
+
+  .desktop-subtitle {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #969799;
+  }
+
+  .messages-container {
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+
+  .message {
+    max-width: 72%;
+  }
+
+  .message-content {
+    font-size: 15px;
+    padding: 12px 14px;
+  }
+
+  .welcome {
+    padding: 40px 24px;
+    font-size: 15px;
+  }
+
+  .input-container {
+    width: calc(100% - 48px);
+    max-width: 900px;
+    margin: 0 auto 18px;
+    padding: 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+  }
 }
 </style>

@@ -20,7 +20,7 @@ export const useUserStore = defineStore('user', {
     async login(userData) {
       try {
         const response = await request.post('/api/user/login', {
-          username: userData.username,
+          email: userData.email,
           password: userData.password
         });
 
@@ -40,8 +40,9 @@ export const useUserStore = defineStore('user', {
     async register(userData) {
       try {
         const response = await request.post('/api/user/register', {
-          username: userData.username,
-          password: userData.password
+          email: userData.email,
+          password: userData.password,
+          code: userData.code
         });
 
         if (response.data && response.data.code === 200) {
@@ -54,6 +55,58 @@ export const useUserStore = defineStore('user', {
       } catch (error) {
         console.error('注册请求失败:', error);
         return { success: false, message: error.message || '注册请求失败，请稍后再试' };
+      }
+    },
+
+    // 发送 QQ 邮箱验证码，purpose: register / login / reset
+    async sendCode(email, purpose) {
+      try {
+        const response = await request.post('/api/user/send-code', {
+          email,
+          purpose
+        });
+        if (response.data && response.data.code === 200) {
+          return { success: true, message: response.data.message || '验证码已发送' };
+        }
+        return { success: false, message: response.data.message || '验证码发送失败' };
+      } catch (error) {
+        return { success: false, message: error.message || '验证码发送失败，请稍后再试' };
+      }
+    },
+
+    // 忘记密码场景：邮箱验证码直接登录
+    async loginByCode(email, code) {
+      try {
+        const response = await request.post('/api/user/login-by-code', {
+          email,
+          code
+        });
+        if (response.data && response.data.code === 200) {
+          this.userInfo = response.data.data.userInfo;
+          this.token = response.data.data.token;
+          this.isLogin = true;
+          return { success: true, message: '登录成功' };
+        }
+        return { success: false, message: response.data.message || '登录失败' };
+      } catch (error) {
+        return { success: false, message: error.message || '验证码登录失败，请稍后再试' };
+      }
+    },
+
+    // 忘记密码场景：验证码重置密码
+    async resetPassword(email, code, newPassword) {
+      try {
+        const response = await request.post('/api/user/reset-password', {
+          email,
+          code,
+          newPassword
+        });
+        if (response.data && response.data.code === 200) {
+          return { success: true, message: response.data.message || '密码重置成功' };
+        }
+        return { success: false, message: response.data.message || '密码重置失败' };
+      } catch (error) {
+        return { success: false, message: error.message || '密码重置失败，请稍后再试' };
       }
     },
 

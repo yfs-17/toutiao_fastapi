@@ -9,6 +9,7 @@ const TOOL_LABELS = {
   get_news_list: '正在查询新闻列表…',
   get_news_detail: '正在读取新闻详情…',
   search_news: '正在搜索新闻…',
+  retrieve_news_content: '正在检索新闻正文…',
   list_my_favorites: '正在读取你的收藏…',
   add_favorite: '正在添加收藏…',
   remove_favorite: '正在取消收藏…',
@@ -46,6 +47,7 @@ export const useChatStore = defineStore('chat', {
     loadingConversations: false,
     statusText: '',         // 工具执行时的提示
     pendingInterrupt: null, // { question, action }
+    controller: null,       // 当前 SSE 请求的 AbortController
   }),
 
   getters: {
@@ -61,6 +63,12 @@ export const useChatStore = defineStore('chat', {
     _headers() {
       const userStore = useUserStore();
       return { Authorization: userStore.token };
+    },
+
+    // 停止当前流式请求。前端断开后，后端会随 SSE 连接取消 LangGraph 执行，
+    // 已生成的 token 保留，不再继续消耗。
+    stop() {
+      this.controller?.abort();
     },
 
     // 拉取会话列表
@@ -139,6 +147,7 @@ export const useChatStore = defineStore('chat', {
     async _run(body) {
       this.streaming = true;
       this.statusText = '';
+      this.controller = new AbortController();
       const assistant = this.messages[this.messages.length - 1];
       try {
         const response = await fetch(`${apiConfig.baseURL}/api/ai/chat`, {
@@ -148,6 +157,7 @@ export const useChatStore = defineStore('chat', {
             ...this._headers(),
           },
           body: JSON.stringify(body),
+          signal: this.controller.signal,
         });
         if (response.status === 401) {
           useUserStore().$reset();
@@ -179,6 +189,8 @@ export const useChatStore = defineStore('chat', {
               this.statusText = TOOL_LABELS[payload.name] || '正在处理…';
             } else if (event === 'tool_end') {
               this.statusText = '';
+            } else if (event === 'progress') {
+              this.statusText = payload.message || '正在检索…';
             } else if (event === 'news') {
               // 工具旁路推来的新闻卡片，挂在当前这条回复下面
               if (!assistant.cards) assistant.cards = [];
@@ -198,9 +210,15 @@ export const useChatStore = defineStore('chat', {
           assistant.content = '抱歉，我没有生成回复，请再试一次。';
         }
       } catch (error) {
-        console.error('AI 请求失败:', error);
-        assistant.content = assistant.content || `出错了：${error.message}`;
+        if (error.name === 'AbortError') {
+          // 用户主动停止：保留已收到的内容，不当作错误
+          if (!assistant.content) assistant.content = '（已停止）';
+        } else {
+          console.error('AI 请求失败:', error);
+          assistant.content = assistant.content || `出错了：${error.message}`;
+        }
       } finally {
+        this.controller = null;
         this.streaming = false;
         this.statusText = '';
       }

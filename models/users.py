@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Index, Integer, String, Enum, DateTime, ForeignKey
+from sqlalchemy import Boolean, Index, Integer, String, Enum, DateTime, ForeignKey
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -22,7 +22,9 @@ class User(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True, comment="用户ID")
-    username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, comment="用户名")
+    username: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, comment="用户名/邮箱")
+    email: Mapped[Optional[str]] = mapped_column(String(255), unique=True, nullable=True, comment="邮箱（登录账号）")
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, comment="邮箱是否已验证")
     password: Mapped[str] = mapped_column(String(255), nullable=False, comment="密码（加密存储）")
     nickname: Mapped[Optional[str]] = mapped_column(String(50), comment="昵称")
     avatar: Mapped[Optional[str]] = mapped_column(String(255), comment="头像URL",

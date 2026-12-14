@@ -26,6 +26,15 @@ const routes = [
     }
   },
   {
+    path: '/forgot-password',
+    name: 'ForgotPassword',
+    component: () => import('../views/ForgotPassword.vue'),
+    meta: {
+      title: '找回密码',
+      keepAlive: false
+    }
+  },
+  {
     path: '/home',
     name: 'Home',
     component: () => import('../views/Home.vue'),
@@ -114,7 +123,7 @@ const router = createRouter({
 })
 
 // 无需登录就能访问的页面
-const PUBLIC_PATHS = ['/home', '/login', '/register']
+const PUBLIC_PATHS = ['/home', '/login', '/register', '/forgot-password']
 
 // 全局前置守卫：未登录只能浏览首页，点其它页面一律引导去登录
 router.beforeEach((to, from, next) => {
