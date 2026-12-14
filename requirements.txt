@@ -16,3 +16,19 @@ langchain-openai==1.6.2
 langgraph==1.2.11
 langgraph-checkpoint-redis==0.5.2
 python-dotenv==1.2.3
+
+# Agentic RAG：Milvus 向量库 + 中文文本切片
+# milvus-lite 让 pymilvus 支持本地文件模式（NEWS_MILVUS_URI 指向 .db 文件），
+# 不装它就只能连 Docker 版 Standalone
+pymilvus==3.0.2
+milvus-lite==3.2.1
+langchain-text-splitters==1.1.2
+
+# 高级 RAG：BM25 关键词召回 + DashScope 重排
+rank-bm25==0.2.2
+jieba==0.42.1
+httpx==0.28.1
+
+# 邮箱验证码注册 / 登录 / 找回密码
+email-validator==2.4.0
+aiosmtplib==5.1.3

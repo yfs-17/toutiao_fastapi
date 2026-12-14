@@ -48,4 +48,19 @@ html, body {
     font-size: calc(100vw / 750 * 16);
   }
 }
+
+/* 桌面端：放宽内容宽度，并把 Vant 的 fixed 导航/底栏限制在同一容器内 */
+@media screen and (min-width: 1024px) {
+  .app {
+    max-width: 1200px;
+  }
+
+  .van-nav-bar--fixed,
+  .van-tabbar--fixed {
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    max-width: 1200px;
+  }
+}
 </style>
